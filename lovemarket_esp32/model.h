@@ -2,14 +2,18 @@
 #include <Arduino.h>
 #include <vector>
 
+static constexpr int MAX_WISH_POINTS = 10;
+static constexpr int DEFAULT_COUPLE_MULTIPLIER = 10;
+static constexpr int MAX_COUPLE_MULTIPLIER = 100;
+
 // ---------------------------------------------------------------------------
-// Modèle de données V1 - Love Market « envies » (refonte)
+// Modèle de données V2 - Love Market « envies » et trois jauges
 //
 // Cycle de vie d'une envie :
-//   open -> accepted -> completed   (crédits attribués à la confirmation,
+//   open -> accepted -> completed   (échange de points à la confirmation,
 //                                    uniquement par le bénéficiaire)
 //   accepted -> open                (abandon par le réalisateur)
-//   accepted -> cancelled           (annulation par l'auteur, aucun crédit)
+//   accepted -> cancelled           (annulation par l'auteur, aucun point)
 // ---------------------------------------------------------------------------
 
 struct User {
@@ -17,7 +21,28 @@ struct User {
   String passwordHash;   // format "sel$sha256hex"
   String role;
   String displayName;
-  int credits = 0;
+  bool hasLastSeenAt = false; time_t lastSeenAt = 0;
+};
+
+struct GaugeState {
+  int couple = 0;
+  int him = 25;
+  int her = 25;
+};
+
+struct GaugeSettings {
+  GaugeState initial;
+  int coupleMultiplier = DEFAULT_COUPLE_MULTIPLIER;
+  int coupleDailyDecay = 1;
+};
+
+struct GaugeMovement {
+  int requestedPoints = 0;
+  int exchangedPoints = 0;
+  int himDelta = 0;
+  int herDelta = 0;
+  int coupleMultiplier = DEFAULT_COUPLE_MULTIPLIER;
+  int coupleDelta = 0;
 };
 
 struct Wish {
@@ -26,37 +51,40 @@ struct Wish {
   String title;
   String description;
   String category;
-  int credits = 0;       // 0..4 : récompense du réalisateur
+  int points = 1;        // 1..10 : intensité de l'échange
   String photo;          // réservé V1.1 (jamais rempli en V1)
   String desiredDate;    // texte libre (« dès que possible », « le 12 juin »...)
   String status;         // open | accepted | completed | cancelled
   String acceptedBy;     // réalisateur (vide si open)
   String memoryComment;  // commentaire facultatif sur le moment réalisé
-  bool hasCreatedAt = false;             time_t createdAt = 0;
-  bool hasAcceptedAt = false;            time_t acceptedAt = 0;
-  bool hasRealizationReportedAt = false; time_t realizationReportedAt = 0;
-  bool hasCompletedAt = false;           time_t completedAt = 0;
-  bool hasCancelledAt = false;           time_t cancelledAt = 0;
-  std::vector<String> readBy;            // partenaires ayant vu l'envie publiée
-};
-
-struct CreditTransaction {
-  String id;
-  String userId;         // bénéficiaire des crédits
-  int amount = 0;
-  String type;           // wish_completed | admin_adjustment
-  String wishId;         // facultatif
-  String description;
-  bool hasCreatedAt = false; time_t createdAt = 0;
+  String icon;           // vignette choisie (id de la bibliothèque ui, vide = icône de catégorie)
+  bool deleteOnCompletion = false; // supprimer après validation par le bénéficiaire
+  bool legacyV1 = false; // envie terminée avant la migration V2
+  bool hasGaugeMovement = false;
+  GaugeMovement movement;
+  bool hasCreatedAt = false;   time_t createdAt = 0;
+  bool hasAcceptedAt = false;  time_t acceptedAt = 0;
+  bool hasCompletedAt = false; time_t completedAt = 0;
+  bool hasCancelledAt = false; time_t cancelledAt = 0;
+  std::vector<String> readBy;
 };
 
 struct Notification {
   String id;
   String userId;
-  String type;           // new_wish | wish_accepted | realization_reported |
-                         // wish_abandoned | realization_confirmed | wish_cancelled
-  String wishId;         // facultatif
+  String type;           // new_wish | wish_accepted | wish_abandoned |
+                         // realization_confirmed | wish_cancelled
+  String wishId;
   String message;
+  bool hasCreatedAt = false; time_t createdAt = 0;
+  bool hasReadAt = false;    time_t readAt = 0;
+};
+
+struct Message {
+  String id;
+  String fromId;
+  String toId;
+  String text;
   bool hasCreatedAt = false; time_t createdAt = 0;
   bool hasReadAt = false;    time_t readAt = 0;
 };
@@ -66,73 +94,118 @@ struct Category {
   String icon;
 };
 
-struct RelLevel {
-  String name;
-  int threshold = 0;     // nombre d'envies confirmées réalisées (cumulatif)
-  String icon;
+struct AdminLogEntry {
+  String id;
+  String adminId;
+  String action;
+  String gauge;
+  int before = 0;
+  int after = 0;
+  String motif;
+  bool hasCreatedAt = false; time_t createdAt = 0;
 };
 
-// Progression du couple calculée
-struct RelData {
-  int levelIndex = 0;
-  int completedCount = 0;
-  int nextIndex = -1;    // -1 = niveau maximum atteint
-  int nextThreshold = 0;
+struct ClockState {
+  bool hasSynced = false;
+  time_t baseEpoch = 0;
+  uint32_t baseMillis = 0;
+  int utcOffsetMinutes = 0;
+  bool hasLastDecayDate = false;
+  String lastDecayDate;
+};
+
+// Instantané complet utilisé pour restaurer le store après un échec d'écriture.
+struct StoreSnapshot {
+  std::vector<User> users;
+  std::vector<Wish> wishes;
+  std::vector<Notification> notifications;
+  std::vector<Message> messages;
+  std::vector<Category> categories;
+  std::vector<AdminLogEntry> adminLog;
+  GaugeState gauges;
+  GaugeSettings settings;
+  ClockState clock;
+  int nextWishId;
+  int nextNotificationId;
+  int nextMessageId;
+  int nextAdminLogId;
 };
 
 // Rubriques de navigation (badges de notifications)
-#define RUBRIQUE_PARTNER   "partner"    // Ses envies (nouvelle envie du partenaire)
-#define RUBRIQUE_EXCHANGES "exchanges"  // Nos échanges (acceptation, abandon, signalement, annulation)
-#define RUBRIQUE_MOMENTS   "moments"    // Nos moments (réalisation confirmée)
+#define RUBRIQUE_PARTNER   "partner"
+#define RUBRIQUE_EXCHANGES "exchanges"
+#define RUBRIQUE_MESSAGES  "messages"
 
-// --- Store global (format data.json V1) ---
+// --- Store global (format data.json V2) ---
 extern std::vector<User> g_users;
 extern std::vector<Wish> g_wishes;
-extern std::vector<CreditTransaction> g_transactions;
 extern std::vector<Notification> g_notifications;
+extern std::vector<Message> g_messages;
 extern std::vector<Category> g_categories;
-extern std::vector<RelLevel> g_levels;
+extern std::vector<AdminLogEntry> g_adminLog;
+extern GaugeState g_gauges;
+extern GaugeSettings g_gaugeSettings;
+extern ClockState g_clock;
 extern int g_nextWishId;
-extern int g_nextTransactionId;
 extern int g_nextNotificationId;
+extern int g_nextMessageId;
+extern int g_nextAdminLogId;
 
 // --- Chargement / sauvegarde (LittleFS /data.json, écriture atomique) ---
+StoreSnapshot captureStore();
+void restoreStore(const StoreSnapshot&);
 void loadStore();
-void saveStore();
-String exportStoreJSON();             // sérialisation compacte (export admin)
-bool importStoreJSON(const String&);  // remplace tout le store V1, true si OK
-bool hasLegacyArchive();              // /legacy.json présent (données V0 archivées)
-String exportLegacyJSON();            // contenu de /legacy.json ("" si absent)
+bool saveStore();
+String exportStoreJSON();
+bool importStoreJSON(const String&, int* errorCode);
+bool hasLegacyArchive();
+String exportLegacyJSON();
+bool hasV1Backup();
+String exportV1BackupJSON();
 
 // --- Temps ---
-time_t nowEpoch();                    // heure de compilation du firmware + uptime
-String formatDateTimeFR(time_t, bool withSeconds = false); // jj/mm/aaaa hh:mm[:ss]
+time_t nowEpoch();
+String formatDateTimeFR(time_t, bool withSeconds = false);
 String toISO8601(time_t);
 time_t parseISO8601(const String&);
+bool syncClockFromClient(time_t epoch, int utcOffsetMinutes);
+String currentLocalDate();
+bool applyDailyDecayIfNeeded();
 
 // --- Recherches ---
 User* findUser(const String& id);
-User* findPartnerOf(const String& userId); // premier utilisateur d'id différent
+User* findPartnerOf(const String& userId);
 Wish* findWish(const String& id);
 
 // --- Mots de passe (SHA-256 + sel, mbedTLS) ---
 String sha256Hex(const String& data);
-String hashPassword(const String& salt, const String& password); // "salt$hex"
+String hashPassword(const String& salt, const String& password);
 bool verifyPassword(User& u, const String& password);
-void applyFixedPasswords(); // réapplique les mots de passe fixes après chargement/import
+void applyFixedPasswords();
 
 // --- Logique métier ---
-void getRelationshipData(RelData& out);
 int countCompletedWishes();
 Wish* createWish(const String& userId, const String& title, const String& description,
-                 const String& category, int credits, const String& desiredDate);
-CreditTransaction* addTransaction(const String& userId, int amount, const String& type,
-                                  const String& wishId, const String& description);
+                 const String& category, int points, const String& desiredDate);
+bool confirmWish(const String& wishId, const String& authorId,
+                 GaugeMovement& movement, String& error);
+bool adjustGaugeAsAdmin(const String& adminId, const String& gauge, int value,
+                        const String& motif, String& error);
+int coupleGainForPoints(int exchangedPoints);
+bool updateGaugeSettingsAsAdmin(const String& adminId, int coupleInitial, int himInitial,
+                                int herInitial, int coupleMultiplier, int coupleDailyDecay,
+                                const String& motif, String& error);
+bool resetActivityAsAdmin(const String& adminId, const String& scope, String& error);
 Notification* addNotification(const String& userId, const String& type,
                               const String& wishId, const String& message);
-int countNotifications(const String& userId);                       // toutes non lues
-int countUnreadForRubrique(const String& userId, const char* rubrique); // badge
+int countNotifications(const String& userId);
+int countUnreadForRubrique(const String& userId, const char* rubrique);
 void markRubriqueNotificationsRead(const String& userId, const char* rubrique);
+
+// --- Messagerie du couple ---
+Message* addMessage(const String& fromId, const String& toId, const String& text);
+int countUnreadMessages(const String& userId);
+void markMessagesRead(const String& userId);
 
 // --- Sessions (cookie lm_sid, stockage RAM, flash messages par session) ---
 #define LM_SESSION_MAX 6
@@ -140,7 +213,7 @@ struct Session {
   bool active = false;
   String token;
   String userId;
-  String flashError;    // consommé à l'affichage de la page suivante
+  String flashError;
   String flashSuccess;
 };
 Session* sessionCreate(const String& userId);

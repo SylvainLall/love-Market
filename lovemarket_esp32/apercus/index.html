@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8"/>
+<title>Love Market — aperçus avant / après</title>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<style>
+:root { --plum:#6d2438; --or:#b08d57; --or-clair:#d9c193; --fond:#f4eef0; --card:#fff; --gris:#7a6a70; }
+* { box-sizing: border-box; }
+body {
+  margin: 0; padding: 0 24px 60px; background: var(--fond); color: #463840;
+  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; font-size: 15px; line-height: 1.55;
+}
+h1 { font-family: Georgia, serif; color: var(--plum); font-size: 2rem; margin: 34px 0 6px; }
+h1::after { content:""; display:block; width:60px; height:2px; background:var(--or); margin-top:10px; }
+.intro { max-width: 900px; color: var(--gris); margin-bottom: 10px; }
+.intro code { background:#fff; border:1px solid var(--or-clair); border-radius:5px; padding:1px 6px; font-size:.9em; }
+.pair { margin: 46px 0 0; }
+.pair h2 { font-family: Georgia, serif; color: var(--plum); font-size: 1.35rem; margin: 0 0 4px; }
+.pair h2 .n {
+  display:inline-flex; align-items:center; justify-content:center;
+  width:26px; height:26px; border-radius:50%; background:var(--plum); color:#fff;
+  font-size:.8rem; margin-right:9px; vertical-align:2px;
+}
+.note { max-width: 900px; margin: 0 0 16px; color: var(--gris); }
+.note b { color: var(--plum); }
+.frames { display:flex; gap:26px; flex-wrap:wrap; align-items:flex-start; }
+figure { margin:0; }
+figcaption {
+  font-size:.7rem; text-transform:uppercase; letter-spacing:.12em; font-weight:700;
+  color: var(--gris); margin-bottom:8px; text-align:center;
+}
+figcaption.after { color: var(--or); }
+.phone {
+  width:390px; height:770px; border:9px solid #2b2126; border-radius:34px;
+  background:#fff; overflow:hidden; box-shadow:0 12px 34px rgba(109,36,56,.20);
+  display:block;
+}
+.phone iframe { width:390px; height:770px; border:0; display:block; }
+.gone {
+  width:390px; height:770px; border:9px dashed #cdb8bd; border-radius:34px;
+  display:flex; align-items:center; justify-content:center; text-align:center; padding:40px;
+  color: var(--gris); font-family: Georgia, serif; font-style: italic; font-size:1.05rem;
+  background: repeating-linear-gradient(45deg, #faf6f7, #faf6f7 12px, #f4eef0 12px, #f4eef0 24px);
+}
+.toc { background:var(--card); border:1px solid var(--or-clair); border-radius:14px; padding:16px 20px; max-width:900px; margin-top:22px; }
+.toc a { color: var(--plum); text-decoration:none; display:inline-block; margin:3px 14px 3px 0; font-size:.9rem; }
+.toc a:hover { text-decoration:underline; }
+.legend { max-width:900px; font-size:.86rem; color:var(--gris); margin-top:14px; }
+</style>
+</head>
+<body>
+
+<h1>Love Market — aperçus pour validation</h1>
+
+<p class="intro">
+À gauche, les <b>captures réelles</b> renvoyées par la carte ESP32 (suite de tests du 28/11), servies avec sa
+feuille de style exacte. À droite, les <b>maquettes</b> du périmètre simplifié : proposer une envie, consulter
+les siennes, en discuter et la négocier. Les maquettes réutilisent le <code>style.css</code> actuel de l'app ;
+seul <code>ajouts.css</code> est nouveau — c'est la liste exacte des composants à écrire.
+</p>
+<p class="intro">
+Les maquettes sont cliquables : tu peux naviguer dedans comme dans l'app. Vocabulaire conservé : <b>envie</b>, <b>❤</b>,
+et la palette ivoire / prune / or actuelle.
+</p>
+
+<div class="toc">
+<b>Aller à :</b>
+<a href="#p1">1 · Accueil</a>
+<a href="#p2">2 · Ses envies</a>
+<a href="#p3">3 · Mes envies</a>
+<a href="#p4">4 · Négociations</a>
+<a href="#p5">5 · Le fil</a>
+<a href="#p6">6 · Détail d'une envie</a>
+<a href="#p7">7 · Proposer</a>
+<a href="#p8">8 · Accord trouvé</a>
+<a href="#p9">9 · Après le moment</a>
+<a href="#p10">10 · Ce qui disparaît</a>
+</div>
+
+<p class="legend">Trois chiffres à retenir : la navigation passe de <b>5 onglets à 4</b>, le modèle de <b>4 statuts à 2</b>,
+et les <b>trois jauges</b> deviennent un seul solde en topbar. Aucune archive nulle part.</p>
+
+<!-- 1 -->
+<section class="pair" id="p1">
+<h2><span class="n">1</span>Accueil</h2>
+<p class="note">
+L'accueil n'est plus un tableau de bord mais une <b>file d'attente</b>. Les trois jauges et leurs légendes
+disparaissent au profit du solde en topbar. La « vedette » (qui doublonnait la première envie de la liste)
+et le message variable du hero sont supprimés. Les offres qui attendent une réponse portent leurs boutons
+<b>directement dans la carte</b> : on peut accepter sans ouvrir le fil.
+</p>
+<div class="frames">
+<figure><figcaption>Avant — capture carte</figcaption><span class="phone"><iframe src="avant/dashboard_initial.html" title="Accueil actuel"></iframe></span></figure>
+<figure><figcaption class="after">Après — maquette</figcaption><span class="phone"><iframe src="accueil.html" title="Accueil proposé"></iframe></span></figure>
+</div>
+</section>
+
+<!-- 2 -->
+<section class="pair" id="p2">
+<h2><span class="n">2</span>Ses envies</h2>
+<p class="note">
+Le bouton « Voir le détail » (34 px, en dessous du titre) est supprimé : <b>toute la ligne est cliquable</b>,
+le prix passe à droite comme sur une annonce, une ligne de méta donne la catégorie et la fraîcheur,
+et un chevron indique qu'on peut entrer. Des chips de filtre remplacent l'absence de tri.
+</p>
+<div class="frames">
+<figure><figcaption>Avant — capture carte</figcaption><span class="phone"><iframe src="avant/compact_partner.html" title="Ses envies actuel"></iframe></span></figure>
+<figure><figcaption class="after">Après — maquette</figcaption><span class="phone"><iframe src="ses-envies.html" title="Ses envies proposé"></iframe></span></figure>
+</div>
+</section>
+
+<!-- 3 -->
+<section class="pair" id="p3">
+<h2><span class="n">3</span>Mes envies</h2>
+<p class="note">
+Même ligne de liste, mais la seconde ligne dit <b>l'état de la négociation</b> et surtout <b>à qui le tour</b> :
+« accord à 12 ❤ · à toi de confirmer », « Sylvain a proposé 6 ❤ ». Plus besoin d'ouvrir le détail pour savoir
+si quelque chose m'attend. Aucune section « réalisées » : une envie passée a disparu.
+</p>
+<div class="frames">
+<figure><figcaption>Avant — capture carte</figcaption><span class="phone"><iframe src="avant/compact_my.html" title="Mes envies actuel"></iframe></span></figure>
+<figure><figcaption class="after">Après — maquette</figcaption><span class="phone"><iframe src="mes-envies.html" title="Mes envies proposé"></iframe></span></figure>
+</div>
+</section>
+
+<!-- 4 -->
+<section class="pair" id="p4">
+<h2><span class="n">4</span>Messages → Négociations</h2>
+<p class="note">
+Le chat global devient une <b>liste de conversations, une par envie</b>, comme Vinted ou Leboncoin.
+Chaque ligne montre la vignette, le titre de l'envie, le dernier message, l'heure et l'état de l'offre.
+La section « en attente de toi » remonte en premier : c'est la seule information urgente.
+</p>
+<div class="frames">
+<figure><figcaption>Avant — capture carte</figcaption><span class="phone"><iframe src="avant/messages_alice.html" title="Messages actuel"></iframe></span></figure>
+<figure><figcaption class="after">Après — maquette</figcaption><span class="phone"><iframe src="negociations.html" title="Négociations proposé"></iframe></span></figure>
+</div>
+</section>
+
+<!-- 5 -->
+<section class="pair" id="p5">
+<h2><span class="n">5</span>Le fil de négociation — le composant qui manquait</h2>
+<p class="note">
+Rien d'équivalent aujourd'hui : l'app permet d'accepter ou de refuser, pas de <b>discuter un prix</b>.
+Trois composants de marketplace sont réunis : la <b>fiche de l'envie épinglée</b> en haut du fil
+(comme une annonce dans une conversation Airbnb/Vinted), la <b>carte d'offre</b> avec son montant et ses
+trois actions (Accepter · Refuser · Contre-proposer, repliée), et le <b>composer épinglé</b> en bas.
+La mécanique est celle de l'ancêtre Node : <code>respond?action=accept|reject|counter</code>, groupé par
+<code>rootOfferId</code>.
+</p>
+<div class="frames">
+<figure><figcaption>Avant — pas d'équivalent</figcaption><span class="gone">Aucune négociation possible aujourd'hui :<br/>accepter ou refuser, sans discussion.</span></figure>
+<figure><figcaption class="after">Après — maquette</figcaption><span class="phone"><iframe src="fil.html" title="Fil de négociation"></iframe></span></figure>
+</div>
+</section>
+
+<!-- 6 -->
+<section class="pair" id="p6">
+<h2><span class="n">6</span>Détail d'une envie</h2>
+<p class="note">
+Le titre de l'envie devient le seul <code>&lt;h1&gt;</code> (il était affiché trois fois). Les trois horodatages
+empilés (« Publiée le… / Acceptée le… / Terminée le… ») deviennent une date relative. La simulation comptable
+avant validation disparaît. L'action primaire est <b>épinglée en bas d'écran</b>, à la place du pouce,
+avec le prix à gauche — et l'action n'est plus « je me porte volontaire » mais « faire une offre »,
+puisqu'on peut désormais discuter.
+</p>
+<div class="frames">
+<figure><figcaption>Avant — capture carte</figcaption><span class="phone"><iframe src="avant/detail_accepted_alice.html" title="Détail actuel"></iframe></span></figure>
+<figure><figcaption class="after">Après — maquette</figcaption><span class="phone"><iframe src="detail.html" title="Détail proposé"></iframe></span></figure>
+</div>
+</section>
+
+<!-- 7 -->
+<section class="pair" id="p7">
+<h2><span class="n">7</span>Proposer une envie</h2>
+<p class="note">
+L'écran le plus lourd de l'app (21 Ko) perd l'essentiel de son poids : la <b>grille de 31 vignettes est repliée</b>
+derrière « Choisir ». Le <b>curseur 1-10</b> devient un prix saisi au stepper avec montants courants —
+on ne négocie pas un curseur. La case « supprimer quand réalisée » et son hint disparaissent (c'est désormais
+le comportement unique), le hint de 4 lignes sur la mécanique des jauges aussi, et le bouton « Annuler »
+en pleine largeur sous « Publier » redevient un simple lien. La catégorie passe en chips.
+</p>
+<div class="frames">
+<figure><figcaption>Avant — capture carte</figcaption><span class="phone"><iframe src="avant/new_wish_form.html" title="Formulaire actuel"></iframe></span></figure>
+<figure><figcaption class="after">Après — maquette</figcaption><span class="phone"><iframe src="proposer.html" title="Formulaire proposé"></iframe></span></figure>
+</div>
+</section>
+
+<!-- 8 -->
+<section class="pair" id="p8">
+<h2><span class="n">8</span>Accord trouvé</h2>
+<p class="note">
+Une fois l'offre acceptée, la négociation est <b>close</b> : les cartes d'offre portent leur résultat
+(refusée / acceptée) et il ne reste qu'une seule action possible — dire que le moment a eu lieu.
+Le fil retrace la discussion, c'est la seule « mémoire » de l'app, et elle disparaît avec l'envie.
+</p>
+<div class="frames">
+<figure><figcaption class="after">Maquette — fil après accord</figcaption><span class="phone"><iframe src="fil-accepte.html" title="Accord trouvé"></iframe></span></figure>
+</div>
+</section>
+
+<!-- 9 -->
+<section class="pair" id="p9">
+<h2><span class="n">9</span>Après le moment passé</h2>
+<p class="note">
+Retour à l'accueil : un <b>toast</b> annonce l'échange, le solde de la topbar a bougé (62 → 72),
+et l'envie n'apparaît plus nulle part. C'est la réponse à ta contrainte « pas de trace de ce qu'il s'est passé » :
+<b>le solde est la seule mémoire</b>. Aucun écran d'historique, aucun compteur de moments, aucune archive.
+</p>
+<div class="frames">
+<figure><figcaption class="after">Maquette — accueil après validation</figcaption><span class="phone"><iframe src="confirme.html" title="Après validation"></iframe></span></figure>
+</div>
+</section>
+
+<!-- 10 -->
+<section class="pair" id="p10">
+<h2><span class="n">10</span>Ce qui disparaît</h2>
+<p class="note">
+<b>Notre histoire</b> et <b>Nos échanges</b> sont supprimés : le premier archivait le passé, le second doublonnait
+trois autres listes. Le panneau des trois jauges, la progression de Couple et son multiplicateur, l'admin des
+jauges, la « vedette de la semaine », le panneau d'inspiration du dashboard (les 48 idées restent accessibles
+depuis le formulaire), le chat global, les statuts <code>completed</code> et <code>cancelled</code>,
+et huit champs du modèle.
+</p>
+<div class="frames">
+<figure><figcaption>Avant — capture carte</figcaption><span class="phone"><iframe src="avant/history8.html" title="Notre histoire actuel"></iframe></span></figure>
+<figure><figcaption>Avant — capture carte</figcaption><span class="gone">« Nos échanges » :<br/>une file de transit le plus souvent vide,<br/>qui doublonnait Mes envies et Ses envies.</span></figure>
+</div>
+</section>
+
+</body>
+</html>

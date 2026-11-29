@@ -1,8 +1,9 @@
 # Love Market V1 pour ESP32-S3 (N16R8)
 
 Application web « envies » pour un couple, hébergée sur un **ESP32-S3 N16R8**
-(16 Mo flash, 8 Mo PSRAM). L'ESP32 crée son propre réseau WiFi : vos téléphones
-s'y connectent et utilisent l'application, sans aucun serveur ni internet.
+(16 Mo flash, 8 Mo PSRAM). L'ESP32 se connecte au WiFi domestique de la box :
+vos téléphones restent sur ce même réseau et utilisent l'application, sans aucun
+serveur ni internet.
 
 **Philosophie : « Tes envies. Mes envies. Nos plaisirs. »**
 
@@ -20,10 +21,11 @@ plaisir de faire plaisir.
 3. **Le réalisateur signale** sa réalisation (« J'ai réalisé cette envie ! »).
 4. **Seul le bénéficiaire confirme** (« Oui, c'est fait ! ») : les crédits sont
    alors attribués **une seule fois**, au réalisateur, et journalisés.
-5. Les envies réalisées rejoignent **Nos moments**, l'album du couple.
+5. Le passé n'est pas affiché : pas d'album ni d'historique — chaque visite
+   regarde vers le présent (envies disponibles, engagements en cours, inspiration).
 
 Règles de crédits (symboliques, jamais une somme d'argent) :
-- Chacun commence avec 120 crédits.
+- Chacun commence avec 8 crédits.
 - Aucun crédit n'est dépensé pour publier ou accepter une envie.
 - Les crédits ne sont attribués qu'à la confirmation, une seule fois.
 - Une envie à 0 crédit est aussi précieuse qu'une autre (et ne génère rien).
@@ -109,17 +111,16 @@ se fait via `upload -p COMx` — le numéro COM peut changer après un reset.)
 
 ## Utilisation
 
-1. Téléphone → WiFi → réseau **`PPmark`** (clé : **`Poupoune`** — modifiable
-   en haut de `lovemarket_esp32.ino`, variables `AP_SSID` / `AP_PASS`).
-2. Ouvrir **http://192.168.4.1**.
+1. Connecter le téléphone au même réseau WiFi domestique que l'ESP32.
+2. Ouvrir **http://192.168.1.80**.
 3. Choisir son profil (Alice ou Sylvain) puis saisir son mot de passe.
 4. Navigation (barre basse) : **Accueil · Mes envies · Ses envies ·
-   Nos échanges · Nos moments**. L'administration n'apparaît que pour
+   Nos échanges**. L'administration n'apparaît que pour
    Sylvain (icône ⚙️ en haut à droite) et reste inaccessible à Alice,
    contrôle effectué côté serveur.
 
 Notifications : badge discret sur la rubrique concernée (Ses envies /
-Nos échanges / Nos moments) ; la LED intégrée respire en **bleu** pour
+Nos échanges) ; la LED intégrée respire en **bleu** pour
 Sylvain, **rose** pour Alice, en alternance si les deux ont des notifications.
 
 ## Modèle de données (`data.json`, LittleFS)
@@ -141,13 +142,13 @@ Un exemple complet et importable est fourni : **`data_example.json`**
 
 ```
 lovemarket_esp32/
-├── lovemarket_esp32.ino   Configuration WiFi AP, serveur, routes du cycle de vie
+├── lovemarket_esp32.ino   Connexion WiFi à la box, serveur, routes du cycle de vie
 ├── partitions.csv         Table de partitions 16 Mo (app 3+3 Mo, LittleFS 9,9 Mo)
 ├── model.h / model.cpp    Modèle V1, persistance atomique, migration V0, SHA-256, sessions
 ├── ui.h / ui.cpp          Layout (nav basse), CSS palette ivoire/bordeaux, favicon
 ├── pages.h                Déclarations des pages
 ├── pages_main.cpp         Login, accueil, Mes envies, formulaire d'envie, 404
-├── pages_partner.cpp      Ses envies, Nos échanges, Nos moments
+├── pages_partner.cpp      Ses envies, Nos échanges
 ├── pages_admin.cpp        Administration (crédits journalisés, niveaux, catégories, resets)
 ├── data_example.json      Exemple de data.json compatible V1 (importable)
 └── README.md              Ce fichier
@@ -162,7 +163,6 @@ lovemarket_esp32/
 - [ ] Le réalisateur signale la réalisation ; seul le bénéficiaire peut confirmer.
 - [ ] À la confirmation : crédits attribués une seule fois, visibles dans le journal admin.
 - [ ] Abandon / annulation : aucun crédit, l'envie redevient disponible ou disparaît.
-- [ ] Nos moments s'alimente (album + commentaires).
 - [ ] Badges de notifications + LED bleu/rose.
 - [ ] Admin inaccessible à Alice (403 direct aussi).
 - [ ] Export/import JSON depuis l'admin.
@@ -174,10 +174,10 @@ lovemarket_esp32/
 - **PSRAM non détectée** : régler PSRAM = "OPI PSRAM" (config N16R8).
 - **Port série qui change de numéro (COM7 → COM8...)** : comportement de
   l'USB-CDC après un reset — resélectionner le port.
-- **Page inaccessible** : vérifier que le téléphone est sur le WiFi `PPmark`
-  et que le moniteur série affiche l'IP 192.168.4.1.
+- **Page inaccessible** : vérifier que le téléphone et l'ESP32 sont sur le même
+  réseau de la box et que le moniteur série affiche l'IP 192.168.1.80.
 - **Données perdues après re-flash** : un simple téléversement préserve
   LittleFS, mais un effacement complet les supprime — exporter régulièrement
   via l'admin.
-- **PC qui quitte le réseau PPmark** : Windows bascule automatiquement vers
-  un WiFi avec internet ; tester depuis le téléphone.
+- **Box injoignable** : l'application reste inaccessible jusqu'au retour de la
+  box ; aucun point d'accès de secours n'est créé.

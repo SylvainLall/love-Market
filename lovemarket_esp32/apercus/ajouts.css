@@ -1,0 +1,271 @@
+/* ---------------------------------------------------------------------------
+   Love Market — ajouts et corrections de composants
+   Chargé APRÈS style.css : ce fichier montre exactement ce qui change.
+   Tout ce qui n'est pas ici est conservé tel quel de l'app actuelle.
+   --------------------------------------------------------------------------- */
+
+/* --- Corrections de lisibilité (issues de l'audit) ------------------------ */
+:root { --gris: #7a6a70; }              /* 3.20:1 -> ~5.0:1 */
+.bottomnav a { font-size: .72rem; }     /* 11px -> 12px, plancher lisible */
+.btn-sm { min-height: 44px; font-size: .76rem; padding: 10px 18px; }
+.subtitle, .hint { color: var(--gris); }
+
+/* --- Topbar : le solde remplace les trois jauges -------------------------- */
+.balance {
+  display: inline-flex; align-items: baseline; gap: 5px;
+  background: rgba(255, 255, 255, .14); border: 1px solid rgba(217, 193, 147, .55);
+  border-radius: 999px; padding: 4px 12px;
+  font-size: .92rem; font-weight: 700; color: #fff;
+  font-variant-numeric: tabular-nums;
+}
+.balance small { font-size: .68rem; font-weight: 500; opacity: .8; letter-spacing: .04em; }
+.balance .cur { color: #e8d2a4; font-size: .8rem; }
+.avatar {
+  width: 30px; height: 30px; border-radius: 50%; flex: 0 0 auto;
+  background: var(--creme); color: var(--plum); border: 1px solid var(--or-clair);
+  display: flex; align-items: center; justify-content: center;
+  font-family: Georgia, serif; font-size: .95rem; font-weight: 700;
+}
+
+/* --- Titre de section avec compteur à droite ------------------------------ */
+.section-head {
+  display: flex; align-items: baseline; justify-content: space-between; gap: 12px;
+  margin: 22px 0 10px;
+}
+.section-head h2 { margin: 0; font-size: 1.14rem; }
+.section-head .count {
+  font-size: .72rem; text-transform: uppercase; letter-spacing: .1em;
+  color: var(--or); font-weight: 700;
+}
+
+/* --- Ligne de liste : toute la ligne est le lien -------------------------- */
+.wish-list { gap: 9px; }
+a.wish-row {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto;
+  align-items: center; gap: 12px;
+  background: var(--card); border: 1px solid var(--ligne); border-radius: 14px;
+  padding: 12px 13px; box-shadow: 0 3px 12px rgba(109, 36, 56, .04);
+  text-decoration: none;
+}
+a.wish-row:hover { border-color: var(--or-clair); text-decoration: none; }
+.wish-body { min-width: 0; }
+.wish-body .wish-list-title { margin: 0; font-size: 1rem; color: var(--plum); }
+.row-sub {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
+  margin-top: 3px; font-size: .78rem; color: var(--gris);
+}
+.price {
+  font-family: Georgia, serif; font-size: 1.02rem; font-weight: 700;
+  color: var(--plum); white-space: nowrap; font-variant-numeric: tabular-nums;
+}
+.price .cur { font-size: .78rem; color: var(--or); }
+.chevron { color: var(--or-clair); font-size: 1.3rem; line-height: 1; }
+
+/* Pastille « à toi de jouer » : la seule information urgente d'une ligne */
+.turn {
+  display: inline-flex; align-items: center; gap: 5px;
+  color: var(--plum); font-weight: 600; font-size: .78rem;
+}
+.turn::before {
+  content: ""; width: 7px; height: 7px; border-radius: 50%;
+  background: var(--or); flex: 0 0 auto;
+}
+
+/* --- Barre d'action épinglée en bas (composant marketplace) --------------- */
+.actionbar {
+  position: fixed; z-index: 26; left: 50%; bottom: calc(58px + env(safe-area-inset-bottom, 0px));
+  transform: translateX(-50%); width: calc(100% - 24px); max-width: 656px;
+  display: flex; gap: 9px; align-items: center;
+  background: var(--card); border: 1px solid var(--ligne); border-radius: 16px;
+  padding: 10px 12px; box-shadow: 0 -4px 20px rgba(109, 36, 56, .13);
+}
+.actionbar .price { margin-right: auto; }
+.actionbar .btn-primary, .actionbar .btn-secondary { margin: 0; flex: 0 0 auto; }
+.page-with-bar { padding-bottom: calc(170px + env(safe-area-inset-bottom, 0px)); }
+
+/* --- Fil de négociation --------------------------------------------------- */
+/* La fiche de l'envie reste épinglée en haut du fil, comme une annonce
+   dans une conversation de marketplace. */
+.pin-card {
+  position: sticky; top: 52px; z-index: 15;
+  display: flex; align-items: center; gap: 11px;
+  background: var(--creme); border: 1px solid var(--or-clair); border-radius: 14px;
+  padding: 10px 12px; margin-bottom: 14px;
+  box-shadow: 0 3px 10px rgba(109, 36, 56, .07);
+  text-decoration: none;
+}
+.pin-card:hover { text-decoration: none; border-color: var(--or); }
+.pin-card .wish-ico { width: 36px; height: 36px; }
+.pin-card .wish-ico svg { width: 19px; height: 19px; }
+.pin-body { flex: 1; min-width: 0; }
+.pin-body .t { font-family: Georgia, serif; color: var(--plum); font-size: .96rem; font-weight: 600; }
+.pin-body .s { font-size: .74rem; color: var(--gris); }
+
+/* Carte d'offre : le cœur de la négociation */
+.offer-card {
+  border: 1px solid var(--or-clair); border-radius: 16px; overflow: hidden;
+  background: var(--card); margin: 4px 0 12px;
+  box-shadow: 0 3px 14px rgba(109, 36, 56, .09);
+}
+.offer-card.mine { margin-left: 12%; }
+.offer-card.theirs { margin-right: 12%; }
+.offer-head {
+  display: flex; align-items: baseline; justify-content: space-between; gap: 10px;
+  background: var(--blush); padding: 8px 13px;
+  font-size: .68rem; text-transform: uppercase; letter-spacing: .1em;
+  color: var(--plum); font-weight: 700;
+}
+.offer-head .amount {
+  font-family: Georgia, serif; font-size: 1.08rem; letter-spacing: 0;
+  text-transform: none; font-variant-numeric: tabular-nums;
+}
+.offer-head .amount .cur { color: var(--or); font-size: .8rem; }
+.offer-body { padding: 11px 13px; }
+.offer-note { margin: 0 0 10px; font-size: .9rem; color: var(--texte); }
+.offer-who { margin: 0; font-size: .74rem; color: var(--gris); }
+.offer-actions { display: flex; gap: 8px; margin-top: 11px; }
+.offer-actions .btn-primary, .offer-actions .btn-secondary { flex: 1; padding: 11px 12px; }
+.offer-link {
+  display: block; text-align: center; margin-top: 9px;
+  font-size: .8rem; color: var(--plum); text-decoration: underline;
+  text-underline-offset: 3px; cursor: pointer;
+}
+.offer-card.pending .offer-head { background: var(--creme); }
+.offer-card.done .offer-head { background: #e7efe6; color: #4f6b52; }
+.offer-card.refused .offer-head { background: #f4ecec; color: var(--gris); }
+
+/* Contre-proposition repliée (même principe que l'ancêtre Node) */
+.counter-form { margin-top: 10px; border-top: 1px dashed var(--ligne); padding-top: 11px; }
+.counter-form label { display: block; font-size: .8rem; color: var(--gris); margin-bottom: 10px; }
+.counter-form input { margin-top: 4px; }
+
+/* Composer épinglé en bas du fil */
+.composer {
+  position: fixed; z-index: 25; left: 50%; bottom: calc(58px + env(safe-area-inset-bottom, 0px));
+  transform: translateX(-50%); width: calc(100% - 24px); max-width: 656px;
+  display: flex; gap: 9px; align-items: flex-end;
+  background: var(--card); border: 1px solid var(--ligne); border-radius: 999px;
+  padding: 7px 7px 7px 16px; box-shadow: 0 -4px 20px rgba(109, 36, 56, .12);
+}
+.composer input {
+  flex: 1; border: 0; box-shadow: none; padding: 9px 0; margin: 0;
+  font-size: .95rem; background: transparent;
+}
+.composer input:focus { box-shadow: none; border: 0; }
+.composer .send {
+  flex: 0 0 auto; width: 42px; height: 42px; border-radius: 50%; border: 0;
+  background: var(--plum); color: #fff; cursor: pointer;
+  display: flex; align-items: center; justify-content: center;
+}
+.composer .send svg { width: 19px; height: 19px; stroke: #fff; }
+.page-thread { padding-bottom: calc(150px + env(safe-area-inset-bottom, 0px)); }
+
+.msg-author { font-size: .7rem; color: var(--gris); margin: 0 0 3px 4px; letter-spacing: .02em; }
+.msg-row.msg-me .msg-author { text-align: right; margin: 0 4px 3px 0; }
+
+/* --- Liste des conversations (onglet Négociations) ------------------------ */
+.thread-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+a.thread-row {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center; gap: 12px; padding: 12px 13px;
+  background: var(--card); border: 1px solid var(--ligne); border-radius: 14px;
+  text-decoration: none;
+}
+a.thread-row:hover { border-color: var(--or-clair); text-decoration: none; }
+a.thread-row.unread { border-color: var(--or-clair); background: #fffdf8; }
+.thread-body { min-width: 0; }
+.thread-body .t {
+  margin: 0; font-size: .98rem; color: var(--plum); font-weight: 600;
+  font-family: Georgia, serif;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.thread-body .p {
+  margin: 2px 0 0; font-size: .82rem; color: var(--gris);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.thread-body .p strong { color: var(--texte); font-weight: 600; }
+.thread-side { display: flex; flex-direction: column; align-items: flex-end; gap: 5px; }
+.thread-time { font-size: .7rem; color: var(--gris); white-space: nowrap; }
+.thread-badge {
+  background: var(--plum); color: #fff; font-size: .68rem; font-weight: 700;
+  border-radius: 999px; min-width: 19px; height: 19px; padding: 0 6px;
+  display: flex; align-items: center; justify-content: center;
+  border: 2px solid var(--or-clair);
+}
+
+/* --- Saisie du prix : stepper + montants courants ------------------------- */
+.price-stepper {
+  display: flex; align-items: center; gap: 10px; margin-top: 6px;
+}
+.price-stepper button {
+  width: 46px; height: 46px; flex: 0 0 auto; border-radius: 50%;
+  border: 1px solid var(--or-clair); background: var(--card); color: var(--plum);
+  font-size: 1.4rem; line-height: 1; cursor: pointer;
+}
+.price-stepper output {
+  flex: 1; text-align: center; font-family: Georgia, serif;
+  font-size: 1.7rem; font-weight: 700; color: var(--plum);
+  font-variant-numeric: tabular-nums;
+}
+.price-stepper output .cur { font-size: 1rem; color: var(--or); margin-left: 4px; }
+
+/* Chips de sélection (catégorie, montant, période) : radios en pastilles */
+.chip-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.chip-row label { margin: 0; display: block; }
+.chip-row input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.chip-pick {
+  display: inline-block; padding: 9px 15px; min-height: 40px;
+  border: 1px solid var(--ligne); border-radius: 999px; background: var(--card);
+  color: var(--gris); font-size: .84rem; cursor: pointer;
+  transition: border-color .15s, background .15s, color .15s;
+}
+/* Repli :has() pour les navigateurs qui ne le supportent pas */
+.chip-row input:checked + .chip-pick {
+  border-color: var(--or); background: var(--creme); color: var(--plum); font-weight: 600;
+}
+.chip-row label:has(input:checked) .chip-pick {
+  border-color: var(--or); background: var(--creme); color: var(--plum); font-weight: 600;
+}
+
+/* Sélecteur de vignette replié : le champ décoratif ne pèse plus l'écran */
+.icon-collapsed summary {
+  display: flex; align-items: center; gap: 10px; cursor: pointer;
+  font-size: .88rem; color: var(--gris); list-style: none;
+}
+.icon-collapsed summary::-webkit-details-marker { display: none; }
+.icon-collapsed summary .wish-ico { width: 34px; height: 34px; }
+.icon-collapsed summary .wish-ico svg { width: 18px; height: 18px; }
+.icon-collapsed summary .pick { margin-left: auto; color: var(--plum); text-decoration: underline; text-underline-offset: 3px; }
+.icon-collapsed[open] summary { margin-bottom: 10px; }
+
+/* --- Toast : le retour après une action ----------------------------------- */
+.toast {
+  position: fixed; z-index: 40; left: 50%; bottom: calc(132px + env(safe-area-inset-bottom, 0px));
+  transform: translateX(-50%); width: calc(100% - 40px); max-width: 420px;
+  background: var(--plum); color: #fff; border-radius: 14px;
+  padding: 12px 16px; font-size: .9rem; text-align: center;
+  box-shadow: 0 8px 26px rgba(109, 36, 56, .35);
+  animation: recap-in .4s ease-out both;
+}
+.toast strong { color: #e8d2a4; font-variant-numeric: tabular-nums; }
+
+/* --- Bandeau « depuis ta dernière visite » : plus discret, plus utile ----- */
+.since-banner { margin-bottom: 14px; font-size: .84rem; }
+
+/* --- Bouton flottant « proposer » ---------------------------------------- */
+.fab {
+  position: fixed; z-index: 24; right: 18px;
+  bottom: calc(76px + env(safe-area-inset-bottom, 0px));
+  display: inline-flex; align-items: center; gap: 8px;
+  background: var(--plum); color: #fff; border-radius: 999px;
+  padding: 14px 20px; min-height: 48px; font-size: .82rem; font-weight: 600;
+  letter-spacing: .06em; text-transform: uppercase;
+  box-shadow: 0 6px 20px rgba(109, 36, 56, .35); text-decoration: none;
+}
+.fab:hover { background: var(--plum-clair); text-decoration: none; }
+.fab svg { width: 17px; height: 17px; stroke: #e8d2a4; }
+.page-with-fab { padding-bottom: calc(150px + env(safe-area-inset-bottom, 0px)); }
+
+@media (prefers-reduced-motion: reduce) {
+  * { animation: none !important; transition: none !important; }
+}

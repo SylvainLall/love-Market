@@ -1,15 +1,14 @@
 // ===========================================================================
-// Love Market V1 pour ESP32-S3 (N16R8) — application « envies »
+// Love Market V2 pour ESP32-S3 (N16R8) — application « envies »
 //
 // Philosophie : « Tes envies. Mes envies. Nos plaisirs. »
-//   1. Chacun publie ses envies (récompense 0 à 4 crédits).
-//   2. Le partenaire découvre et accepte librement (aucune obligation).
-//   3. Le réalisateur signale sa réalisation.
-//   4. Seul le bénéficiaire confirme : les crédits sont attribués une seule
-//      fois, atomiquement, et journalisés.
+//   1. Chacun publie une envie de 1 à 10 points.
+//   2. Le partenaire découvre et accepte librement.
+//   3. Seul le bénéficiaire valide la réalisation : les points sont échangés
+//      une seule fois et Notre Couple progresse de 10 % par point échangé.
 //
 // - Serveur HTTP embarqué (WebServer.h, bibliothèque standard ESP32)
-// - Point d'accès WiFi autonome "PPmark" (aucune connexion internet requise)
+// - Connexion WiFi à la box uniquement (mode station, IP fixe 192.168.1.80)
 // - Données persistées dans LittleFS (/data.json, écriture atomique + /data.bak)
 // - Interfaces HTML embarquées en PROGMEM (style.css + favicon)
 //
@@ -23,24 +22,22 @@
 
 #include <WiFi.h>
 #include <WebServer.h>
+#include "uri/UriBraces.h"
 #include <LittleFS.h>
 #include <ArduinoJson.h>
+#include <stdlib.h>
 #include "model.h"
 #include "ui.h"
 #include "pages.h"
 
-// --- Configuration du point d'accès WiFi (personnalisable) ---
-static const char* AP_SSID = "PPmark";
-static const char* AP_PASS = "Poupoune"; // 8 à 63 caractères
-
-// --- LED intégrée (WS2812 sur GPIO48) : notifications ---
-// Respiration en bleu si notification pour Sylvain, en rose si pour Alice.
+static const char* STA_SSID = "SFR_AD68";
+static const char* STA_PASS = "6vaq64vvba6hbi97bjsq";
 static const int LED_PIN = 48;
 
 WebServer server(80);
 
 // ---------------------------------------------------------------------------
-// Session courante (par requête) + messages flash
+// Session courante et messages flash
 // ---------------------------------------------------------------------------
 static String getCookieToken() {
   String cookie = server.header("Cookie");
@@ -65,7 +62,7 @@ static Session* currentSession() {
   return sessionFind(getCookieToken());
 }
 
-static void redirect(const char* url) {
+static void redirect(const String& url) {
   server.sendHeader("Location", url, true);
   server.send(302, "text/plain", "");
 }
@@ -86,76 +83,128 @@ static void flashSuccess(const String& msg) {
   if (s) s->flashSuccess = msg;
 }
 
-// Accès réservé à l'administration
 static bool isAdmin(User* user) {
   return user && user->role == "admin";
 }
 
+static bool canViewWish(const User& user, const Wish& wish) {
+  if (wish.userId == user.id || wish.acceptedBy == user.id) return true;
+  User* partner = findPartnerOf(user.id);
+  return partner && wish.userId == partner->id &&
+         (wish.status == "open" || wish.status == "completed");
+}
+
 // ---------------------------------------------------------------------------
-// Helpers métier (cycle de vie des envies)
+// Validation et restauration mémoire des opérations de route
 // ---------------------------------------------------------------------------
+static bool parseBoundedInt(const String& raw, int minimum, int maximum, int& out) {
+  String value = raw;
+  value.trim();
+  if (value.isEmpty()) return false;
+  char* end = nullptr;
+  long parsed = strtol(value.c_str(), &end, 10);
+  if (end == value.c_str() || *end != '\0' || parsed < minimum || parsed > maximum) return false;
+  out = (int)parsed;
+  return true;
+}
+
+static String limitedText(const String& raw, size_t maximum) {
+  String value = raw;
+  value.trim();
+  if (value.length() > maximum) value = value.substring(0, maximum);
+  return value;
+}
+
 static bool isKnownCategory(const String& cat) {
   for (auto& c : g_categories) if (c.name == cat) return true;
   return false;
 }
 
 static String sanitizeCategory(const String& cat) {
-  if (isKnownCategory(cat)) return cat;
-  return g_categories.empty() ? String("") : g_categories[0].name;
+  String value = cat;
+  value.trim();
+  return isKnownCategory(value) ? value : String("");
 }
 
-static int clampCredits(const String& raw) {
-  int v = raw.toInt();
-  if (raw.isEmpty() || v < 0) v = 0;
-  if (v > 4) v = 4;
-  return v;
+static bool persistOrRollback(const StoreSnapshot& previous, const String& errorMessage) {
+  if (saveStore()) return true;
+  restoreStore(previous);
+  flashError(errorMessage);
+  return false;
+}
+
+static void handleAdminPage() {
+  User* user = currentUser();
+  if (!isAdmin(user)) { server.send(403, "text/plain", "Forbidden"); return; }
+  String importStatus = server.hasArg("import") ? server.arg("import") : String("");
+  server.send(200, "text/html", pageAdmin(*user, importStatus));
 }
 
 // ---------------------------------------------------------------------------
-// Enregistrement des routes
+// Routes
 // ---------------------------------------------------------------------------
 void setupRoutes() {
-  // --- Statique ---
-  server.on("/style.css", HTTP_GET, []() {
-    server.send_P(200, "text/css", LM_STYLE_CSS);
-  });
-  server.on("/favicon.svg", HTTP_GET, []() {
-    server.send_P(200, "image/svg+xml", LM_FAVICON_SVG);
-  });
-  server.on("/favicon.ico", HTTP_GET, []() {
-    server.send_P(200, "image/svg+xml", LM_FAVICON_SVG);
-  });
+  server.on("/style.css", HTTP_GET, []() { server.send_P(200, "text/css", LM_STYLE_CSS); });
+  server.on("/favicon.svg", HTTP_GET, []() { server.send_P(200, "image/svg+xml", LM_FAVICON_SVG); });
+  server.on("/favicon.ico", HTTP_GET, []() { server.send_P(200, "image/svg+xml", LM_FAVICON_SVG); });
 
-  // --- Racine ---
   server.on("/", HTTP_GET, []() {
     if (!currentUser()) redirect("/login");
     else redirect("/dashboard");
   });
 
-  // --- Connexion / déconnexion ---
   server.on("/login", HTTP_GET, []() {
     if (currentUser()) return redirect("/dashboard");
     server.send(200, "text/html", pageLogin(""));
   });
+
+  static uint8_t loginFails = 0;
   server.on("/login", HTTP_POST, []() {
     String userId = server.arg("userId");
     String password = server.arg("password");
     User* u = findUser(userId);
     if (!u || !verifyPassword(*u, password)) {
+      loginFails = (loginFails < 6) ? loginFails + 1 : 6;
+      uint32_t wait = (uint32_t)1 << (loginFails - 1);
+      if (wait > 30) wait = 30;
+      delay(wait * 1000);
       server.send(200, "text/html", pageLogin("Identifiants incorrects"));
       return;
     }
-    Session* s = sessionCreate(u->id);
+
+    String authenticatedId = u->id;
+    bool hasEpoch = server.hasArg("clientEpoch");
+    bool hasOffset = server.hasArg("clientOffset");
+    if (hasEpoch != hasOffset) {
+      server.send(200, "text/html", pageLogin("Synchronisation de l'horloge incomplète."));
+      return;
+    }
+    if (hasEpoch) {
+      String epochRaw = server.arg("clientEpoch");
+      epochRaw.trim();
+      char* end = nullptr;
+      long long epoch = strtoll(epochRaw.c_str(), &end, 10);
+      int offset = 0;
+      if (epochRaw.isEmpty() || end == epochRaw.c_str() || *end != '\0' ||
+          !parseBoundedInt(server.arg("clientOffset"), -840, 840, offset) ||
+          !syncClockFromClient((time_t)epoch, offset)) {
+        server.send(200, "text/html", pageLogin("Horloge du navigateur invalide ou non enregistrable."));
+        return;
+      }
+    }
+    applyDailyDecayIfNeeded();
+    loginFails = 0;
+    Session* s = sessionCreate(authenticatedId);
     server.sendHeader("Set-Cookie", String("lm_sid=") + s->token + "; Path=/; HttpOnly; SameSite=Lax");
     redirect("/dashboard");
   });
+
   server.on("/logout", HTTP_GET, []() {
     sessionDestroy(getCookieToken());
     server.sendHeader("Set-Cookie", String("lm_sid=; Path=/; HttpOnly; Max-Age=0"));
     redirect("/login");
   });
 
-  // --- Accueil (consomme les messages flash de la session) ---
   server.on("/dashboard", HTTP_GET, []() {
     User* user = currentUser();
     if (!user) return redirect("/login");
@@ -164,83 +213,140 @@ void setupRoutes() {
     server.send(200, "text/html", pageHome(*user, err, ok));
   });
 
-  // --- Rubrique « Mes envies » ---
+  server.on("/history", HTTP_GET, []() {
+    User* user = currentUser();
+    if (!user) return redirect("/login");
+    server.send(200, "text/html", pageHistory(*user));
+  });
+
   server.on("/my-wishes", HTTP_GET, []() {
     User* user = currentUser();
     if (!user) return redirect("/login");
+    markRubriqueNotificationsRead(user->id, RUBRIQUE_EXCHANGES);
     server.send(200, "text/html", pageMyWishes(*user));
   });
 
-  // --- Créer une envie ---
   server.on("/wishes/new", HTTP_GET, []() {
     User* user = currentUser();
     if (!user) return redirect("/login");
-    server.send(200, "text/html", pageWishForm(*user, nullptr));
+    int ideaIdx = server.hasArg("idea") ? server.arg("idea").toInt() : -1;
+    server.send(200, "text/html", pageWishForm(*user, nullptr, ideaIdx));
   });
+
+  server.on(UriBraces("/wishes/{}"), HTTP_GET, []() {
+    User* user = currentUser();
+    if (!user) return redirect("/login");
+    Wish* w = findWish(server.pathArg(0));
+    if (!w || !canViewWish(*user, *w)) {
+      server.send(404, "text/html", page404());
+      return;
+    }
+    server.send(200, "text/html", pageWishDetail(*user, *w));
+  });
+
   server.on("/wishes", HTTP_POST, []() {
     User* user = currentUser();
     if (!user) return redirect("/login");
     User* partner = findPartnerOf(user->id);
-    String title = server.arg("title");
+    String title = limitedText(server.arg("title"), 200);
+    String category = server.arg("category");
+    category.trim();
+    int points = 0;
     if (title.isEmpty()) {
       flashError("Le titre est obligatoire.");
       return redirect("/wishes/new");
     }
-    Wish* w = createWish(user->id, title, server.arg("description"),
-                         sanitizeCategory(server.arg("category")),
-                         clampCredits(server.arg("credits")), server.arg("desiredDate"));
-    if (partner) {
-      addNotification(partner->id, "new_wish", w->id,
-                      user->displayName + " a publié une nouvelle envie : « " + w->title + " »");
+    if (!parseBoundedInt(server.arg("points"), 1, MAX_WISH_POINTS, points)) {
+      flashError("L'intensité doit être un nombre entier de 1 à 10 points.");
+      return redirect("/wishes/new");
     }
-    saveStore();
+    if (!category.isEmpty() && !isKnownCategory(category)) {
+      flashError("Cette catégorie n'existe pas. Choisis « Sans catégorie » ou une catégorie proposée.");
+      return redirect("/wishes/new");
+    }
+    if (!partner) {
+      flashError("Le partenaire est introuvable.");
+      return redirect("/wishes/new");
+    }
+
+    StoreSnapshot previous = captureStore();
+    Wish* w = createWish(user->id, title, limitedText(server.arg("description"), 2000),
+                         sanitizeCategory(category), points, limitedText(server.arg("desiredDate"), 100));
+    w->icon = sanitizeWishIcon(server.arg("icon"));
+    w->deleteOnCompletion = server.hasArg("deleteOnCompletion");
+    addNotification(partner->id, "new_wish", w->id,
+                    user->displayName + " a publié une nouvelle envie : « " + w->title + " »");
+    if (!persistOrRollback(previous, "L'envie n'a pas pu être enregistrée.")) return redirect("/my-wishes");
     flashSuccess("Ton envie a été publiée. Elle attend d'être découverte !");
     redirect("/my-wishes");
   });
 
-  // --- Modifier une envie (tant qu'elle est disponible) ---
-  server.on("/wishes/{}/edit", HTTP_GET, []() {
+  server.on(UriBraces("/wishes/{}/edit"), HTTP_GET, []() {
     User* user = currentUser();
     if (!user) return redirect("/login");
     Wish* w = findWish(server.pathArg(0));
     if (!w || w->userId != user->id || w->status != "open") return redirect("/my-wishes");
     server.send(200, "text/html", pageWishForm(*user, w));
   });
-  server.on("/wishes/{}/edit", HTTP_POST, []() {
+
+  server.on(UriBraces("/wishes/{}/edit"), HTTP_POST, []() {
     User* user = currentUser();
     if (!user) return redirect("/login");
     Wish* w = findWish(server.pathArg(0));
     if (!w || w->userId != user->id || w->status != "open") return redirect("/my-wishes");
-    String title = server.arg("title");
-    if (!title.isEmpty()) w->title = title;
-    w->description = server.arg("description");
-    w->category = sanitizeCategory(server.arg("category"));
-    if (!server.arg("credits").isEmpty()) w->credits = clampCredits(server.arg("credits"));
-    w->desiredDate = server.arg("desiredDate");
-    saveStore();
+    String title = limitedText(server.arg("title"), 200);
+    String category = server.arg("category");
+    category.trim();
+    int points = 0;
+    if (title.isEmpty()) {
+      flashError("Le titre est obligatoire.");
+      return redirect("/wishes/" + w->id + "/edit");
+    }
+    if (!parseBoundedInt(server.arg("points"), 1, MAX_WISH_POINTS, points)) {
+      flashError("L'intensité doit être un nombre entier de 1 à 10 points.");
+      return redirect("/wishes/" + w->id + "/edit");
+    }
+    if (!category.isEmpty() && !isKnownCategory(category)) {
+      flashError("Cette catégorie n'existe pas.");
+      return redirect("/wishes/" + w->id + "/edit");
+    }
+
+    StoreSnapshot previous = captureStore();
+    w->title = title;
+    w->description = limitedText(server.arg("description"), 2000);
+    w->category = sanitizeCategory(category);
+    w->points = points;
+    w->desiredDate = limitedText(server.arg("desiredDate"), 100);
+    w->icon = sanitizeWishIcon(server.arg("icon"));
+    w->deleteOnCompletion = server.hasArg("deleteOnCompletion");
+    if (!persistOrRollback(previous, "La modification n'a pas pu être enregistrée.")) return redirect("/my-wishes");
     flashSuccess("Ton envie a été modifiée.");
     redirect("/my-wishes");
   });
 
-  // --- Supprimer une envie (uniquement si disponible) ---
-  server.on("/wishes/{}/delete", HTTP_POST, []() {
+  server.on(UriBraces("/wishes/{}/delete"), HTTP_POST, []() {
     User* user = currentUser();
     if (!user) return redirect("/login");
     Wish* w = findWish(server.pathArg(0));
     if (w && w->userId == user->id && w->status == "open") {
+      StoreSnapshot previous = captureStore();
+      String wishId = w->id;
       for (size_t i = 0; i < g_wishes.size(); i++) {
-        if (g_wishes[i].id == w->id) { g_wishes.erase(g_wishes.begin() + i); break; }
+        if (g_wishes[i].id == wishId) { g_wishes.erase(g_wishes.begin() + i); break; }
       }
-      saveStore();
+      for (size_t i = g_notifications.size(); i > 0; i--) {
+        if (g_notifications[i - 1].wishId == wishId) g_notifications.erase(g_notifications.begin() + (i - 1));
+      }
+      if (!persistOrRollback(previous, "La suppression n'a pas pu être enregistrée.")) return redirect("/my-wishes");
       flashSuccess("L'envie a été supprimée.");
     }
     redirect("/my-wishes");
   });
 
-  // --- Rubrique « Ses envies » (marque les notifications et les lectures) ---
   server.on("/partner-wishes", HTTP_GET, []() {
     User* user = currentUser();
     if (!user) return redirect("/login");
+    StoreSnapshot previous = captureStore();
     bool changed = false;
     for (auto& w : g_wishes) {
       if (w.status != "open" || w.userId == user->id) continue;
@@ -248,13 +354,12 @@ void setupRoutes() {
       for (auto& r : w.readBy) if (r == user->id) { already = true; break; }
       if (!already) { w.readBy.push_back(user->id); changed = true; }
     }
-    if (changed) saveStore();
+    if (changed && !persistOrRollback(previous, "Les lectures n'ont pas pu être enregistrées.")) return redirect("/dashboard");
     markRubriqueNotificationsRead(user->id, RUBRIQUE_PARTNER);
     server.send(200, "text/html", pagePartnerWishes(*user));
   });
 
-  // --- Accepter une envie (engagement volontaire, une seule personne) ---
-  server.on("/wishes/{}/accept", HTTP_POST, []() {
+  server.on(UriBraces("/wishes/{}/accept"), HTTP_POST, []() {
     User* user = currentUser();
     if (!user) return redirect("/login");
     Wish* w = findWish(server.pathArg(0));
@@ -262,20 +367,18 @@ void setupRoutes() {
       flashError("Cette envie n'est plus disponible.");
       return redirect("/partner-wishes");
     }
+    StoreSnapshot previous = captureStore();
     w->status = "accepted";
     w->acceptedBy = user->id;
     w->hasAcceptedAt = true;
     w->acceptedAt = nowEpoch();
-    w->hasRealizationReportedAt = false;
-    w->realizationReportedAt = 0;
     addNotification(w->userId, "wish_accepted", w->id,
                     user->displayName + " se porte volontaire pour réaliser « " + w->title + " »");
-    saveStore();
+    if (!persistOrRollback(previous, "L'engagement n'a pas pu être enregistré.")) return redirect("/exchanges");
     flashSuccess("Tu as accepté cette envie — c'est un engagement libre, à ton rythme.");
     redirect("/exchanges");
   });
 
-  // --- Rubrique « Nos échanges » (marque les notifications comme lues) ---
   server.on("/exchanges", HTTP_GET, []() {
     User* user = currentUser();
     if (!user) return redirect("/login");
@@ -283,183 +386,137 @@ void setupRoutes() {
     server.send(200, "text/html", pageExchanges(*user));
   });
 
-  // --- Signaler la réalisation (par le réalisateur uniquement) ---
-  server.on("/wishes/{}/report-done", HTTP_POST, []() {
+  server.on("/messages", HTTP_GET, []() {
     User* user = currentUser();
     if (!user) return redirect("/login");
-    Wish* w = findWish(server.pathArg(0));
-    if (!w || w->status != "accepted" || w->acceptedBy != user->id || w->hasRealizationReportedAt) {
-      return redirect("/exchanges");
-    }
-    w->hasRealizationReportedAt = true;
-    w->realizationReportedAt = nowEpoch();
-    User* author = findUser(w->userId);
-    if (author) {
-      addNotification(author->id, "realization_reported", w->id,
-                      user->displayName + " a réalisé « " + w->title +
-                      " » — confirme que c'est fait pour lui offrir ses " + String(w->credits) + " ♥");
-    }
-    saveStore();
-    flashSuccess("Réalisation signalée ! " + (author ? author->displayName : String("")) + " va confirmer.");
-    redirect("/exchanges");
+    markMessagesRead(user->id);
+    server.send(200, "text/html", pageMessages(*user));
   });
 
-  // --- Confirmer la réalisation (bénéficiaire uniquement, crédits attribués ICI) ---
-  server.on("/wishes/{}/confirm", HTTP_POST, []() {
+  server.on("/messages", HTTP_POST, []() {
     User* user = currentUser();
     if (!user) return redirect("/login");
-    Wish* w = findWish(server.pathArg(0));
-    // Garde forte : statut accepted + appelant = bénéficiaire (auteur de l'envie)
-    if (!w || w->status != "accepted" || w->acceptedBy.isEmpty() || w->userId != user->id) {
-      flashError("Seul le bénéficiaire de l'envie peut confirmer sa réalisation.");
-      return redirect("/exchanges");
+    String text = limitedText(server.arg("text"), 500);
+    User* partner = findPartnerOf(user->id);
+    if (!text.isEmpty() && partner) {
+      StoreSnapshot previous = captureStore();
+      addMessage(user->id, partner->id, text);
+      if (!persistOrRollback(previous, "Le message n'a pas pu être enregistré.")) return redirect("/messages");
     }
-    // Attribution des crédits : une seule fois, atomique avec le changement de statut
-    w->status = "completed";
-    w->hasCompletedAt = true;
-    w->completedAt = nowEpoch();
-    User* maker = findUser(w->acceptedBy);
-    if (w->credits > 0 && maker) {
-      maker->credits += w->credits;
-      addTransaction(maker->id, w->credits, "wish_completed", w->id,
-                     "Envie réalisée : " + w->title);
-    }
-    if (maker) {
-      addNotification(maker->id, "realization_confirmed", w->id,
-                      user->displayName + " a confirmé la réalisation de « " + w->title +
-                      " »" + (w->credits > 0 ? " — +" + String(w->credits) + " ♥ pour toi !" : " — merci !"));
-    }
-    saveStore();
-    flashSuccess("Merci d'avoir confirmé ! Ce moment rejoint Nos moments.");
-    redirect("/moments");
+    redirect("/messages");
   });
 
-  // --- Abandon (par le réalisateur) : l'envie redevient disponible ---
-  server.on("/wishes/{}/abandon", HTTP_POST, []() {
+  server.on(UriBraces("/wishes/{}/confirm"), HTTP_POST, []() {
+    User* user = currentUser();
+    if (!user) return redirect("/login");
+    Wish* wish = findWish(server.pathArg(0));
+    bool deleteAfterCompletion = wish && wish->deleteOnCompletion;
+    GaugeMovement movement;
+    String error;
+    if (!confirmWish(server.pathArg(0), user->id, movement, error)) {
+      flashError(error);
+      return redirect("/exchanges");
+    }
+    auto signedNumber = [](int value) { return (value >= 0 ? String("+") : String("")) + String(value); };
+    String recap = "Lui " + signedNumber(movement.himDelta) +
+                   " · Elle " + signedNumber(movement.herDelta) +
+                   " · Couple " + signedNumber(movement.coupleDelta);
+    String message = movement.exchangedPoints > 0
+                       ? "Merci pour ce moment partagé !"
+                       : "Merci pour ce moment partagé ! Les jauges étaient déjà à leur limite.";
+    if (deleteAfterCompletion) message += " L'envie a été supprimée automatiquement.";
+    flashSuccess(recap + " — " + message);
+    redirect("/dashboard");
+  });
+
+  server.on(UriBraces("/wishes/{}/abandon"), HTTP_POST, []() {
     User* user = currentUser();
     if (!user) return redirect("/login");
     Wish* w = findWish(server.pathArg(0));
     if (!w || w->status != "accepted" || w->acceptedBy != user->id) return redirect("/exchanges");
+    StoreSnapshot previous = captureStore();
     w->status = "open";
     w->acceptedBy = "";
     w->hasAcceptedAt = false;
     w->acceptedAt = 0;
-    w->hasRealizationReportedAt = false;
-    w->realizationReportedAt = 0;
     addNotification(w->userId, "wish_abandoned", w->id,
                     user->displayName + " ne pourra pas réaliser « " + w->title +
                     " ». L'envie est de nouveau disponible.");
-    saveStore();
-    flashSuccess("L'envie est de nouveau disponible. Aucun crédit n'a été attribué.");
+    if (!persistOrRollback(previous, "L'abandon n'a pas pu être enregistré.")) return redirect("/exchanges");
+    flashSuccess("L'envie est de nouveau disponible. Aucune jauge n'a été modifiée.");
     redirect("/exchanges");
   });
 
-  // --- Annulation (par le bénéficiaire/auteur) : aucun crédit ---
-  server.on("/wishes/{}/cancel", HTTP_POST, []() {
+  server.on(UriBraces("/wishes/{}/cancel"), HTTP_POST, []() {
     User* user = currentUser();
     if (!user) return redirect("/login");
     Wish* w = findWish(server.pathArg(0));
     if (!w || w->status != "accepted" || w->userId != user->id) return redirect("/exchanges");
+    StoreSnapshot previous = captureStore();
     w->status = "cancelled";
     w->hasCancelledAt = true;
     w->cancelledAt = nowEpoch();
     if (!w->acceptedBy.isEmpty()) {
       addNotification(w->acceptedBy, "wish_cancelled", w->id,
                       user->displayName + " a annulé l'envie « " + w->title +
-                      " ». Aucun crédit n'est attribué, et c'est tout à fait ok.");
+                      " ». Aucune jauge n'a été modifiée.");
     }
-    saveStore();
-    flashSuccess("L'envie a été annulée. Aucun crédit n'a été attribué.");
+    if (!persistOrRollback(previous, "L'annulation n'a pas pu être enregistrée.")) return redirect("/exchanges");
+    flashSuccess("L'envie a été annulée. Aucune jauge n'a été modifiée.");
     redirect("/my-wishes");
   });
 
-  // --- Rubrique « Nos moments » (marque les notifications comme lues) ---
-  server.on("/moments", HTTP_GET, []() {
-    User* user = currentUser();
-    if (!user) return redirect("/login");
-    markRubriqueNotificationsRead(user->id, RUBRIQUE_MOMENTS);
-    server.send(200, "text/html", pageMoments(*user));
-  });
+  server.on("/admin", HTTP_GET, handleAdminPage);
+  server.on("/admin/gauges", HTTP_GET, handleAdminPage);
 
-  // --- Commentaire sur un moment réalisé (les deux partenaires) ---
-  server.on("/moments/{}/comment", HTTP_POST, []() {
-    User* user = currentUser();
-    if (!user) return redirect("/login");
-    Wish* w = findWish(server.pathArg(0));
-    if (w && w->status == "completed" && (w->userId == user->id || w->acceptedBy == user->id)) {
-      w->memoryComment = server.arg("comment");
-      w->memoryComment.trim();
-      saveStore();
-      flashSuccess("Commentaire enregistré.");
-    }
-    redirect("/moments");
-  });
-
-  // --- Administration (invisible pour Alice, contrôlée côté serveur) ---
-  server.on("/admin", HTTP_GET, []() {
+  server.on("/admin/gauges", HTTP_POST, []() {
     User* user = currentUser();
     if (!isAdmin(user)) { server.send(403, "text/plain", "Forbidden"); return; }
-    String importStatus = server.hasArg("import") ? server.arg("import") : String("");
-    server.send(200, "text/html", pageAdmin(*user, importStatus));
-  });
-
-  server.on("/admin/credits", HTTP_POST, []() {
-    User* user = currentUser();
-    if (!isAdmin(user)) { server.send(403, "text/plain", "Forbidden"); return; }
-    User* target = findUser(server.arg("targetId"));
-    int amount = server.arg("amount").toInt();
-    String motif = server.arg("motif");
-    motif.trim();
-    if (!target || amount == 0 || motif.isEmpty()) {
-      flashError("Ajustement refusé : utilisateur, montant et motif sont obligatoires.");
-      return redirect("/admin");
+    String action = server.arg("action");
+    String motif = limitedText(server.arg("motif"), 300);
+    String error;
+    bool ok = false;
+    if (action == "adjust") {
+      int value = 0;
+      if (!parseBoundedInt(server.arg("value"), 0, 100, value)) {
+        flashError("La valeur doit être un entier entre 0 et 100.");
+        return redirect("/admin/gauges");
+      }
+      ok = adjustGaugeAsAdmin(user->id, server.arg("gauge"), value, motif, error);
+    } else if (action == "settings") {
+      int couple = 0, him = 0, her = 0, multiplier = 0, decay = 0;
+      if (!parseBoundedInt(server.arg("coupleInitial"), 0, 100, couple) ||
+          !parseBoundedInt(server.arg("himInitial"), 0, 100, him) ||
+          !parseBoundedInt(server.arg("herInitial"), 0, 100, her) ||
+          !parseBoundedInt(server.arg("coupleMultiplier"), 0, MAX_COUPLE_MULTIPLIER, multiplier) ||
+          !parseBoundedInt(server.arg("coupleDailyDecay"), 0, 100, decay)) {
+        flashError("Toutes les valeurs doivent être des entiers entre 0 et 100.");
+        return redirect("/admin/gauges");
+      }
+      ok = updateGaugeSettingsAsAdmin(user->id, couple, him, her, multiplier, decay, motif, error);
+    } else {
+      error = "Action administrative inconnue.";
     }
-    int newCredits = target->credits + amount;
-    if (newCredits < 0) {
-      flashError("Ajustement refusé : les crédits ne peuvent pas devenir négatifs.");
-      return redirect("/admin");
-    }
-    target->credits = newCredits;
-    addTransaction(target->id, amount, "admin_adjustment", "",
-                   "Ajustement par " + user->displayName + " : " + motif);
-    saveStore();
-    flashSuccess("Crédits de " + target->displayName + " ajustés (" + String(amount) + " ♥) et journalisés.");
-    redirect("/admin");
-  });
-
-  server.on("/admin/levels", HTTP_POST, []() {
-    User* user = currentUser();
-    if (!isAdmin(user)) { server.send(403, "text/plain", "Forbidden"); return; }
-    int index = server.arg("levelIndex").toInt();
-    int threshold = server.arg("threshold").toInt();
-    if (index >= 0 && index < (int)g_levels.size() && threshold >= 0) {
-      g_levels[index].threshold = threshold;
-      saveStore();
-    }
-    redirect("/admin");
+    if (!ok) flashError(error);
+    else flashSuccess(action == "settings" ? "Configuration enregistrée et journalisée." : "Jauge ajustée et opération journalisée.");
+    redirect("/admin/gauges");
   });
 
   server.on("/admin/categories", HTTP_POST, []() {
     User* user = currentUser();
     if (!isAdmin(user)) { server.send(403, "text/plain", "Forbidden"); return; }
     String action = server.arg("action");
+    StoreSnapshot previous = captureStore();
     if (action == "add") {
-      String name = server.arg("name");
-      name.trim();
-      if (!name.isEmpty() && !isKnownCategory(name)) {
-        Category c;
-        c.name = name;
-        c.icon = server.arg("icon").isEmpty() ? String("✨") : server.arg("icon");
-        g_categories.push_back(c);
-        saveStore();
-      }
+      String name = limitedText(server.arg("name"), 80);
+      if (!name.isEmpty() && !isKnownCategory(name)) g_categories.push_back({name, ""});
     } else if (action == "delete") {
-      int index = server.arg("index").toInt();
-      if (index >= 0 && index < (int)g_categories.size() && g_categories.size() > 1) {
+      int index = 0;
+      if (parseBoundedInt(server.arg("index"), 0, (int)g_categories.size() - 1, index) && g_categories.size() > 1) {
         g_categories.erase(g_categories.begin() + index);
-        saveStore();
       }
     }
+    if (!persistOrRollback(previous, "La catégorie n'a pas pu être enregistrée.")) return redirect("/admin");
     redirect("/admin");
   });
 
@@ -468,6 +525,15 @@ void setupRoutes() {
     if (!isAdmin(user)) { server.send(403, "text/plain", "Forbidden"); return; }
     server.sendHeader("Content-Disposition", "attachment; filename=data.json");
     server.send(200, "application/json", exportStoreJSON());
+  });
+
+  server.on("/admin/backup-v1", HTTP_GET, []() {
+    User* user = currentUser();
+    if (!isAdmin(user)) { server.send(403, "text/plain", "Forbidden"); return; }
+    String backup = exportV1BackupJSON();
+    if (backup.isEmpty()) { server.send(404, "text/plain", "No V1 backup"); return; }
+    server.sendHeader("Content-Disposition", "attachment; filename=data_v1_backup.json");
+    server.send(200, "application/json", backup);
   });
 
   server.on("/admin/legacy", HTTP_GET, []() {
@@ -484,48 +550,32 @@ void setupRoutes() {
     if (!isAdmin(user)) { server.send(403, "text/plain", "Forbidden"); return; }
     String data = server.arg("data");
     if (data.isEmpty()) data = server.arg("plain");
-    bool ok = !data.isEmpty() && importStoreJSON(data);
-    redirect(ok ? "/admin?import=ok" : "/admin?import=failed");
+    Serial.printf("[HTTP] Import admin : data=%u, plain=%u\n", server.arg("data").length(), server.arg("plain").length());
+    int importError = data.isEmpty() ? 1 : 0;
+    bool ok = !data.isEmpty() && importStoreJSON(data, &importError);
+    if (ok) redirect("/admin?import=ok");
+    else redirect("/admin?import=failed&code=" + String(importError) + "&len=" + String(data.length()));
   });
 
   server.on("/admin/reset", HTTP_POST, []() {
     User* user = currentUser();
     if (!isAdmin(user)) { server.send(403, "text/plain", "Forbidden"); return; }
-    String scope = server.arg("scope");
-    String confirm = server.arg("confirm");
-    if (confirm != "yes") {
+    if (server.arg("confirm") != "yes") {
       flashError("Réinitialisation annulée : confirmation explicite requise.");
       return redirect("/admin");
     }
-    if (scope == "notifications") {
-      g_notifications.clear();
-      g_nextNotificationId = 1;
-      flashSuccess("Notifications réinitialisées.");
-    } else if (scope == "wishes") {
-      for (size_t i = g_wishes.size(); i > 0; i--) {
-        if (g_wishes[i - 1].status == "open") g_wishes.erase(g_wishes.begin() + (i - 1));
-      }
-      flashSuccess("Envies disponibles supprimées — l'historique est conservé.");
-    } else if (scope == "all") {
-      g_wishes.clear();
-      g_transactions.clear();
-      g_notifications.clear();
-      g_nextWishId = 1;
-      g_nextTransactionId = 1;
-      g_nextNotificationId = 1;
-      flashSuccess("Données d'activité réinitialisées (utilisateurs et configuration conservés).");
-    } else {
-      flashError("Portée de réinitialisation inconnue.");
+    StoreSnapshot previous = captureStore();
+    String error;
+    if (!resetActivityAsAdmin(user->id, server.arg("scope"), error)) {
+      restoreStore(previous);
+      flashError(error);
       return redirect("/admin");
     }
-    saveStore();
+    flashSuccess("Réinitialisation effectuée et journalisée.");
     redirect("/admin");
   });
 
-  // --- 404 ---
-  server.onNotFound([]() {
-    server.send(404, "text/html", page404());
-  });
+  server.onNotFound([]() { server.send(404, "text/html", page404()); });
 }
 
 // ---------------------------------------------------------------------------
@@ -533,95 +583,86 @@ void setupRoutes() {
 // ---------------------------------------------------------------------------
 void setup() {
   Serial.begin(115200);
-  delay(1000); // laisse le temps au port USB-CDC de s'attacher
+  delay(1000);
   Serial.println("[BOOT] setup : debut");
   Serial.flush();
 
-  if (!LittleFS.begin(true)) {  // true : formatage automatique au premier démarrage
+  if (!LittleFS.begin(true)) {
     Serial.println("[FS] Montage impossible : formatage explicite...");
     Serial.flush();
-    if (LittleFS.format() && LittleFS.begin(true)) {
-      Serial.println("[FS] LittleFS formatte et monte");
-    } else {
-      Serial.println("[FS] ERREUR : montage LittleFS impossible !");
-    }
+    if (LittleFS.format() && LittleFS.begin(true)) Serial.println("[FS] LittleFS formatte et monte");
+    else Serial.println("[FS] ERREUR : montage LittleFS impossible !");
   }
   Serial.println("[BOOT] LittleFS pret");
-  Serial.flush();
-
   loadStore();
+  applyDailyDecayIfNeeded();
   Serial.println("[BOOT] donnees chargees");
   Serial.flush();
 
-  WiFi.mode(WIFI_AP);
+  WiFi.mode(WIFI_STA);
   WiFi.setSleep(false);
-  if (!WiFi.softAP(AP_SSID, AP_PASS)) {
-    Serial.println("[WIFI] ERREUR : demarrage du point d'acces impossible");
+  WiFi.config(IPAddress(192, 168, 1, 80), IPAddress(192, 168, 1, 1), IPAddress(255, 255, 255, 0));
+  WiFi.begin(STA_SSID, STA_PASS);
+  Serial.print("[WIFI] Connexion a la box '"); Serial.print(STA_SSID); Serial.println("' (15 s max) ...");
+  uint32_t t0 = millis();
+  while (WiFi.status() != WL_CONNECTED && millis() - t0 < 15000) delay(250);
+  if (WiFi.status() == WL_CONNECTED) {
+    Serial.print("[WIFI] Box connectee, IP reseau local : http://"); Serial.println(WiFi.localIP());
   } else {
-    Serial.println("[WIFI] Point d'acces actif");
-    Serial.print("       SSID     : ");
-    Serial.println(AP_SSID);
-    Serial.print("       Cle WiFi : ");
-    Serial.println(AP_PASS);
-    Serial.print("       Adresse  : http://");
-    Serial.println(WiFi.softAPIP());
+    Serial.println("[WIFI] ERREUR : box non joignable, aucun point d'acces de secours");
   }
 
-  // LED intégrée éteinte au démarrage (allumée uniquement sur notification)
   neopixelWrite(LED_PIN, 0, 0, 0);
-
   setupRoutes();
   const char* headers[] = { "Cookie" };
   server.collectHeaders(headers, 1);
   server.begin();
-  Serial.println("[HTTP] Serveur pret sur http://192.168.4.1");
+  Serial.println("[HTTP] Serveur pret en mode station (connexion box uniquement)");
   Serial.flush();
 }
 
 void loop() {
   server.handleClient();
 
-  // --- LED intégrée : respiration selon les notifications non lues ---
-  // Bleu si notification pour Sylvain, rose si pour Alice, éteinte sinon.
-  // Si les deux ont des notifications, la couleur alterne à chaque cycle.
-  static uint32_t lastCheck = 0;   // recalcul des notifications (1 s)
-  static uint32_t lastStep = 0;    // pas d'animation (25 ms)
-  static float phase = 0.0f;
-  static int lastR = -1, lastG = -1, lastB = -1;
+  static uint32_t lastDecayCheck = 0;
+  if (g_clock.hasSynced && millis() - lastDecayCheck >= 60000) {
+    lastDecayCheck = millis();
+    applyDailyDecayIfNeeded();
+  }
+
+  static uint32_t lastCheck = 0;
+  static uint32_t lastBreath = 0;
   static bool notifSylvain = false, notifAlice = false;
+  static bool sylvainTurn = true;
+  static int lastR = -1, lastG = -1, lastB = -1;
 
   uint32_t now = millis();
   if (now - lastCheck >= 1000) {
     lastCheck = now;
-    notifSylvain = countNotifications("Sylvain") > 0;
-    notifAlice   = countNotifications("Alice") > 0;
+    notifSylvain = countNotifications("Sylvain") > 0 || countUnreadMessages("Sylvain") > 0;
+    notifAlice = countNotifications("Alice") > 0 || countUnreadMessages("Alice") > 0;
   }
-  if (now - lastStep >= 25) {
-    lastStep = now;
-    int r = 0, g = 0, b = 0;
-    if (notifSylvain || notifAlice) {
-      phase += 0.0628f;                    // période ≈ 2,5 s
-      if (phase >= 6.2832f) phase -= 6.2832f;
-      float v = sinf(phase);               // respiration : montée puis repos
-      if (v < 0) v = 0;
-      if (notifSylvain && (!notifAlice || (((int)(phase / 6.2832f)) % 2 == 0))) {
-        r = 0; g = 0; b = (int)(v * 45);   // bleu
-      } else {
-        r = (int)(v * 45); g = (int)(v * 18); b = (int)(v * 32); // rose
-      }
+  if (now - lastBreath >= 10000) {
+    lastBreath = now;
+    if (notifSylvain && notifAlice) sylvainTurn = !sylvainTurn;
+  }
+  int r = 0, g = 0, b = 0;
+  if (notifSylvain || notifAlice) {
+    uint32_t t = now - lastBreath;
+    if (t < 1500) {
+      float v = sinf((float)t / 1500.0f * 3.1416f);
+      if (notifSylvain && (!notifAlice || sylvainTurn)) { r = 0; g = 0; b = (int)(v * 45); }
+      else { r = (int)(v * 45); g = (int)(v * 18); b = (int)(v * 32); }
     }
-    if (r != lastR || g != lastG || b != lastB) {
-      neopixelWrite(LED_PIN, r, g, b);
-      lastR = r; lastG = g; lastB = b;
-    }
+  }
+  if (r != lastR || g != lastG || b != lastB) {
+    neopixelWrite(LED_PIN, r, g, b);
+    lastR = r; lastG = g; lastB = b;
   }
 
-  // Battement de cœur : prouve la vie du serveur sur le port série
   static uint32_t lastBeat = 0;
   if (millis() - lastBeat > 10000) {
     lastBeat = millis();
-    Serial.print("[LOOP] actif, uptime=");
-    Serial.print(lastBeat / 1000);
-    Serial.println(" s");
+    Serial.print("[LOOP] actif, uptime="); Serial.print(lastBeat / 1000); Serial.println(" s");
   }
 }
